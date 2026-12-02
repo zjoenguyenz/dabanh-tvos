@@ -22,6 +22,13 @@ import Foundation
 /// - Fallback: the origin site (thtt.pages.dev), used only when
 ///   GitHub cannot be reached at all. It has no 🔥 Hot group, so the
 ///   Hot tab then keeps whatever it already had.
+///
+/// CHUẨN (1.7.11, test lineage): the owner's server now sits in
+/// front of the GitHub mirror IN THE SAME SEAT — the refresh tries
+/// the server first, and on any failure the GitHub path runs
+/// exactly as above. The server is reached by name
+/// (wallydata.duckdns.org) so the backend can move hosts later
+/// with a DNS repoint and no app change.
 @MainActor
 final class PlaylistStore: ObservableObject {
 
@@ -34,6 +41,11 @@ final class PlaylistStore: ObservableObject {
     /// good file — so this link is both fresher and harder to kill
     /// than the origin.
     static let backupPlaylistURL = URL(string: "https://raw.githubusercontent.com/zjoenguyenz/dabanh-playlist/main/tttt.m3u")!
+    /// The owner's server (chuẩn, 1.7.11): serves the same filtered
+    /// publish as the GitHub mirror and takes the mirror SEAT in
+    /// refresh() — first attempt, same cache slot, same Hot/EN
+    /// provenance. The GitHub URL above is its fallback.
+    static let serverPlaylistURL = URL(string: "http://wallydata.duckdns.org:8080/dabanh.m3u")!
     /// group-title the mirror's scraper gives its hot rail.
     static let hotGroupName = "🔥 Hot"
     /// selectedLeague value meaning "the Hot tab" (league rawValues
@@ -265,10 +277,24 @@ final class PlaylistStore: ObservableObject {
             fetching = false
             isLoading = false
         }
+        // CHUẨN cascade (1.7.11): the server takes the mirror seat
+        // first — on success it plays EXACTLY the role the GitHub
+        // mirror plays below (mirror.m3u cache, list + Hot, the EN
+        // block, the same staleness detour). On ANY server failure
+        // the GitHub fetch runs unchanged as the seat's fallback;
+        // the origin stays the last resort in both cases.
+        var seat: (data: Data, parsed: [Channel], text: String)?
+        var seatSource = "mirror"
         do {
-            // GitHub mirror first (the primary since 2026-11-13): one
+            seat = try await fetchPlaylist(from: Self.serverPlaylistURL)
+            seatSource = "server"
+        } catch {
+            DiagLog.write("playlist", "server unreachable — github mirror used")
+            seat = try? await fetchPlaylist(from: Self.backupPlaylistURL)
+        }
+        if let (data, parsed, text) = seat {
+            // Mirror seat (the primary since 2026-11-13): one
             // file carries the leagues, the extras and the Hot group.
-            let (data, parsed, text) = try await fetchPlaylist(from: Self.backupPlaylistURL)
             noteMirrorEN(parsed)
             // Freshness gate (root cause measured 2026-11-13): a
             // REACHABLE mirror can still be hours stale — its stamp
@@ -284,17 +310,18 @@ final class PlaylistStore: ObservableObject {
                 setData(mergingEN(oparsed))
                 setHot(parsed)
                 statusMessage = "Gương đang chậm — đã dùng nguồn gốc mới hơn."
-                DiagLog.write("playlist", "refresh source=origin-stale-mirror channels=\(channels.count) hot=\(hotChannels.count)")
+                DiagLog.write("playlist", "refresh source=origin-stale-\(seatSource) channels=\(channels.count) hot=\(hotChannels.count)")
             } else {
                 try? data.write(to: mirrorCacheFileURL, options: .atomic)
                 setData(parsed)
                 setHot(parsed)
-                DiagLog.write("playlist", "refresh source=mirror channels=\(channels.count) hot=\(hotChannels.count)")
+                DiagLog.write("playlist", "refresh source=\(seatSource) channels=\(channels.count) hot=\(hotChannels.count)")
             }
-        } catch {
-            // GitHub unreachable: fall back to the origin site before
-            // giving up, and say so on screen when it saves us. The
-            // origin has no Hot group, so the Hot tab keeps its list.
+        } else {
+            // Mirror seat unreachable (server and GitHub): fall back
+            // to the origin site before giving up, and say so on
+            // screen when it saves us. The origin has no Hot group,
+            // so the Hot tab keeps its list.
             do {
                 let (data, parsed, _) = try await fetchPlaylist(from: Self.playlistURL)
                 try? data.write(to: cacheFileURL, options: .atomic)
