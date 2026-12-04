@@ -1659,7 +1659,7 @@ struct TVMUMatchCard: View {
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(theme.amber)
                 .lineLimit(1)
-        } else if let kickoff = entry.channel.kickoff,
+        } else if entry.channel.kickoff != nil,
                   LeagueClassifier.bucket(of: entry.channel, now: now) == 3 {
             // Bucket 3 and not FT: a finished listing with no
             // matched state — a replay, never a live guess.
