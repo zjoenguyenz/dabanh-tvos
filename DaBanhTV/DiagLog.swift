@@ -423,7 +423,12 @@ final class DiagLogServer {
                               &host, socklen_t(host.count),
                               nil, 0, NI_NUMERICHOST) == 0
             else { continue }
-            let ip = String(cString: host)
+            // claude/opt: SDK 27 deprecates String(cString:) on an
+            // array; decode the bytes before the NUL instead. The
+            // value is a NI_NUMERICHOST address (ASCII), so the
+            // result is identical — the LAN log-export URL is unchanged.
+            let ip = String(decoding: host.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) },
+                            as: UTF8.self)
             if !ip.hasPrefix("127.") { return ip }
         }
         return nil
