@@ -98,6 +98,11 @@ targets:
       properties:
         CFBundleDisplayName: "Đá Banh"
         CFBundleName: "DaBanhTVTopShelf"
+        # claude/opt (AUDIT F3): an app extension's version must match
+        # its containing app's (it shipped as 1.0/1 inside 1.7.10/45).
+        # Bump together with the DaBanhTV target.
+        CFBundleShortVersionString: "1.7.10"
+        CFBundleVersion: "45"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.tv-top-shelf
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).TopShelfProvider

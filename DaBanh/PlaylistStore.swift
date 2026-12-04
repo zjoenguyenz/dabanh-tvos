@@ -1039,6 +1039,22 @@ final class PlaylistStore: ObservableObject {
         for ch in rawChannels + rawHotChannels where seen.insert(ch.url).inserted {
             if !Self.isFLV(ch.url) { pool.append(ch) }
         }
+        // claude/opt (AUDIT B1): forget verdicts and stamps for URLs
+        // the playlist no longer publishes (signed URLs churn every
+        // publish; both files only grew). A dropped URL is not
+        // listed either way; if it returns it is due and probed in
+        // this pass. Skipped on an empty pool (failed fetch).
+        if !seen.isEmpty {
+            let hiddenBefore = invalidURLs.count
+            invalidURLs.formIntersection(seen)
+            let staleStamps = validationStamps.keys.filter { !seen.contains($0) }
+            for url in staleStamps { validationStamps[url] = nil }
+            if invalidURLs.count != hiddenBefore { saveInvalidSet() }
+            if !staleStamps.isEmpty { saveValidationStamps() }
+            if invalidURLs.count != hiddenBefore || !staleStamps.isEmpty {
+                DiagLog.write("playlist", "validate: pruned \(hiddenBefore - invalidURLs.count) stale hidden, \(staleStamps.count) stale stamps")
+            }
+        }
         // Incremental (1.7.10): only DUE URLs are probed — never
         // probed, or last probed outside the freshness window.
         let due = pool.filter { ch in
@@ -1082,6 +1098,9 @@ final class PlaylistStore: ObservableObject {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 8
         let session = URLSession(configuration: config)
+        // claude/opt (AUDIT B2): every probe is awaited inside this
+        // function; release the wave's session when it returns.
+        defer { session.finishTasksAndInvalidate() }
         var validNow: Set<String> = []
         var invalidNow: Set<String> = []
         let chunkSize = 20
