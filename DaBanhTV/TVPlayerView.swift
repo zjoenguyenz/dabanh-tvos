@@ -697,6 +697,10 @@ private struct PlayerSurface: View {
         // verified, blind rungs stay until their verdict lands.)
         if let url = currentURL,
            !resolution.sources.contains(where: { $0.channel.url == url }) {
+            // DIAG (owner log 2026-12-05): log-only — this advance
+            // is the ladder dropping the rung, not a player error.
+            DiagLog.write("player", "fail-reason host=\(URL(string: url)?.host ?? "?") "
+                + "cause=rung-left-ladder (verifier verdict) ready=\(rungStartedAt == nil)")
             advance()
             return
         }
@@ -1859,24 +1863,28 @@ struct TVMatchBoardView: View {
             Button {
                 openSources()
             } label: {
-                HStack(spacing: 14) {
+                // claude/opt-utv (owner-approved 2026-12-05): the
+                // fixed 373 pt width truncated the label to "▶ Xem
+                // trận đ..." beside the counts. The drawn .btn is
+                // content-sized (padding 0 31, small text margin
+                // 20); 373 × 56 stays the minimum, the label never
+                // truncates.
+                HStack(spacing: 20) {
                     Text("▶ Xem trận đấu")
                         .font(TVDesignFont.ui(21, .bold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
-                    Spacer(minLength: 0)
+                        .fixedSize()
                     Text("\(total) nguồn · \(selectableSources) có thể chọn")
                         .font(TVDesignFont.ui(14))
                         .foregroundStyle(.white.opacity(0.85))
                         .lineLimit(1)
+                        .fixedSize()
                 }
-                .padding(.horizontal, 20)
+                .padding(.horizontal, 31)
                 // 1.7.5 (RECALC-DABANH C10/C11): the drawn
-                // CTA is 373 × 56 with text ≈21/14 — the
-                // 1.7.4 build's 470 × 64 / 23/15 came from
-                // the superseded capture, not the delivered
-                // drawing.
-                .frame(width: 373, height: 56)
+                // CTA is 373 × 56 with text ≈21/14.
+                .frame(minWidth: 373, minHeight: 56)
                 .background(
                     RoundedRectangle(cornerRadius: 10)
                         .fill(total == 0 ? theme.tileBG : theme.unitedRed)
@@ -2021,7 +2029,11 @@ struct TVMatchBoardView: View {
             }
             .padding(.horizontal, 100)
             .padding(.top, 28)
-            .padding(.bottom, 20)
+            // claude/opt-utv (owner-approved 2026-12-05): the
+            // board ends above the staged-exit cue ("Menu — đóng
+            // danh sách nguồn", bottom-trailing, 17 pt + 30), so
+            // the last source row no longer runs under it.
+            .padding(.bottom, 64)
         }
         // 1.7.6 (FL-439): the wallpaper layer + wash are
         // this board's BACKGROUND — the same binding as the
@@ -3361,11 +3373,15 @@ private struct PlayerController: UIViewControllerRepresentable {
             }
             failToken = NotificationCenter.default.addObserver(
                 forName: .AVPlayerItemFailedToPlayToEndTime, object: item, queue: .main
-            ) { [weak self] _ in
+            ) { [weak self] note in
                 // Delivered on the main queue (queue: .main), so the
                 // coordinator's main-actor state may be touched
                 // synchronously via assumeIsolated.
+                let err = note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? NSError
                 MainActor.assumeIsolated {
+                    // DIAG (owner log 2026-12-05): log-only — name
+                    // the reason before the unchanged fire.
+                    self?.logFailure("failed-to-play-to-end", error: err)
                     self?.fireOnce()
                 }
             }
@@ -3488,10 +3504,45 @@ private struct PlayerController: UIViewControllerRepresentable {
                 ready = true
                 onReady()
             case .failed:
+                // DIAG (owner log 2026-12-05): log-only.
+                logFailure("item-status-failed",
+                           error: player?.currentItem?.error as NSError?)
                 fireOnce()
             default:
                 break
             }
+        }
+
+        /// DIAG (owner log 2026-12-05, 1.7.11 and 1.7.12 alike:
+        /// rungs reach first frame, then "source failed" within
+        /// 0.5–4 s with no reason in the log, while iOS plays the
+        /// same hosts). LOG-ONLY: names why AVFoundation failed the
+        /// rung — the NSError (+ underlying), the item's last HLS
+        /// error-log event (status code, domain, failing URI host
+        /// and scheme), the rung's age and whether it had reached
+        /// ready. Hosts only; DiagLog scrubs regardless. Behaviour
+        /// is unchanged: every caller fires exactly as before.
+        func logFailure(_ cause: String, error: NSError?) {
+            guard !fired else { return }
+            let host = URL(string: rungURL)?.host ?? "?"
+            var line = "fail-reason host=\(host) cause=\(cause)"
+            if let e = error {
+                line += " err=\(e.domain)#\(e.code) \"\(e.localizedDescription)\""
+                if let u = e.userInfo[NSUnderlyingErrorKey] as? NSError {
+                    line += " under=\(u.domain)#\(u.code)"
+                }
+            } else {
+                line += " err=none"
+            }
+            if let ev = player?.currentItem?.errorLog()?.events.last {
+                let uri = URL(string: ev.uri ?? "")
+                line += " hls=\(ev.errorStatusCode) \(ev.errorDomain)"
+                    + " uri=\(uri?.scheme ?? "-")://\(uri?.host ?? "-")"
+                    + " comment=\"\(ev.errorComment ?? "")\""
+            }
+            let age = Int(Date().timeIntervalSince(observedAt) * 1000)
+            line += " age=\(age)ms ready=\(ready)"
+            DiagLog.write("player", line)
         }
 
         private func fireOnce() {
