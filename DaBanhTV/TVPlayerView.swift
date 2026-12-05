@@ -697,6 +697,10 @@ private struct PlayerSurface: View {
         // verified, blind rungs stay until their verdict lands.)
         if let url = currentURL,
            !resolution.sources.contains(where: { $0.channel.url == url }) {
+            // DIAG (owner log 2026-12-05): log-only — this advance
+            // is the ladder dropping the rung, not a player error.
+            DiagLog.write("player", "fail-reason host=\(URL(string: url)?.host ?? "?") "
+                + "cause=rung-left-ladder (verifier verdict) ready=\(rungStartedAt == nil)")
             advance()
             return
         }
@@ -3369,11 +3373,15 @@ private struct PlayerController: UIViewControllerRepresentable {
             }
             failToken = NotificationCenter.default.addObserver(
                 forName: .AVPlayerItemFailedToPlayToEndTime, object: item, queue: .main
-            ) { [weak self] _ in
+            ) { [weak self] note in
                 // Delivered on the main queue (queue: .main), so the
                 // coordinator's main-actor state may be touched
                 // synchronously via assumeIsolated.
+                let err = note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? NSError
                 MainActor.assumeIsolated {
+                    // DIAG (owner log 2026-12-05): log-only — name
+                    // the reason before the unchanged fire.
+                    self?.logFailure("failed-to-play-to-end", error: err)
                     self?.fireOnce()
                 }
             }
@@ -3496,10 +3504,45 @@ private struct PlayerController: UIViewControllerRepresentable {
                 ready = true
                 onReady()
             case .failed:
+                // DIAG (owner log 2026-12-05): log-only.
+                logFailure("item-status-failed",
+                           error: player?.currentItem?.error as NSError?)
                 fireOnce()
             default:
                 break
             }
+        }
+
+        /// DIAG (owner log 2026-12-05, 1.7.11 and 1.7.12 alike:
+        /// rungs reach first frame, then "source failed" within
+        /// 0.5–4 s with no reason in the log, while iOS plays the
+        /// same hosts). LOG-ONLY: names why AVFoundation failed the
+        /// rung — the NSError (+ underlying), the item's last HLS
+        /// error-log event (status code, domain, failing URI host
+        /// and scheme), the rung's age and whether it had reached
+        /// ready. Hosts only; DiagLog scrubs regardless. Behaviour
+        /// is unchanged: every caller fires exactly as before.
+        func logFailure(_ cause: String, error: NSError?) {
+            guard !fired else { return }
+            let host = URL(string: rungURL)?.host ?? "?"
+            var line = "fail-reason host=\(host) cause=\(cause)"
+            if let e = error {
+                line += " err=\(e.domain)#\(e.code) \"\(e.localizedDescription)\""
+                if let u = e.userInfo[NSUnderlyingErrorKey] as? NSError {
+                    line += " under=\(u.domain)#\(u.code)"
+                }
+            } else {
+                line += " err=none"
+            }
+            if let ev = player?.currentItem?.errorLog()?.events.last {
+                let uri = URL(string: ev.uri ?? "")
+                line += " hls=\(ev.errorStatusCode) \(ev.errorDomain)"
+                    + " uri=\(uri?.scheme ?? "-")://\(uri?.host ?? "-")"
+                    + " comment=\"\(ev.errorComment ?? "")\""
+            }
+            let age = Int(Date().timeIntervalSince(observedAt) * 1000)
+            line += " age=\(age)ms ready=\(ready)"
+            DiagLog.write("player", line)
         }
 
         private func fireOnce() {
