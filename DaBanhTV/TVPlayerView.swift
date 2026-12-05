@@ -1859,24 +1859,28 @@ struct TVMatchBoardView: View {
             Button {
                 openSources()
             } label: {
-                HStack(spacing: 14) {
+                // claude/opt-utv (owner-approved 2026-12-05): the
+                // fixed 373 pt width truncated the label to "▶ Xem
+                // trận đ..." beside the counts. The drawn .btn is
+                // content-sized (padding 0 31, small text margin
+                // 20); 373 × 56 stays the minimum, the label never
+                // truncates.
+                HStack(spacing: 20) {
                     Text("▶ Xem trận đấu")
                         .font(TVDesignFont.ui(21, .bold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
-                    Spacer(minLength: 0)
+                        .fixedSize()
                     Text("\(total) nguồn · \(selectableSources) có thể chọn")
                         .font(TVDesignFont.ui(14))
                         .foregroundStyle(.white.opacity(0.85))
                         .lineLimit(1)
+                        .fixedSize()
                 }
-                .padding(.horizontal, 20)
+                .padding(.horizontal, 31)
                 // 1.7.5 (RECALC-DABANH C10/C11): the drawn
-                // CTA is 373 × 56 with text ≈21/14 — the
-                // 1.7.4 build's 470 × 64 / 23/15 came from
-                // the superseded capture, not the delivered
-                // drawing.
-                .frame(width: 373, height: 56)
+                // CTA is 373 × 56 with text ≈21/14.
+                .frame(minWidth: 373, minHeight: 56)
                 .background(
                     RoundedRectangle(cornerRadius: 10)
                         .fill(total == 0 ? theme.tileBG : theme.unitedRed)
@@ -2021,7 +2025,11 @@ struct TVMatchBoardView: View {
             }
             .padding(.horizontal, 100)
             .padding(.top, 28)
-            .padding(.bottom, 20)
+            // claude/opt-utv (owner-approved 2026-12-05): the
+            // board ends above the staged-exit cue ("Menu — đóng
+            // danh sách nguồn", bottom-trailing, 17 pt + 30), so
+            // the last source row no longer runs under it.
+            .padding(.bottom, 64)
         }
         // 1.7.6 (FL-439): the wallpaper layer + wash are
         // this board's BACKGROUND — the same binding as the
